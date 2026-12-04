@@ -4,7 +4,7 @@
 
 A formally verified, hardware-aware quantum precompiler deployed privately inside your AWS account via **Amazon SageMaker AI (AWS Marketplace)**. Engineered for utility-scale physical circuit compilation across planar superconducting (**IBM Heavy-Hex**), 4-connected square-lattice (**IBM Nighthawk r2 / r3**), and all-to-all trapped-ion (**Quantinuum H1, H2, and Helios**) architectures.
 
-Operating strictly at the **precompilation and circuit-preparation layer**, Rosetta Precompiler combines structure-aware algebraic pre-passes (logarithmic-depth GHZ synthesis, hardware-native spanning trees, and fidelity-budgeted **Rosetta Core Compression**) with native gate-set optimization (`{ecr, cz, rz, sx, x}` on IBM Heavy-Hex; `{cz, rzz, rx, rz, sx, x}` on IBM Nighthawk; `{ZZPhase, PhasedX, Rz}` via noise-aware TK2-Weyl decomposition on Quantinuum). It complements downstream runtime error suppression (such as **Q-CTRL Fire Opal**) and runtime quantum error-correction (QEC) decoders rather than replacing them.
+Operating strictly at the **precompilation and circuit-preparation layer**, Rosetta Precompiler combines structure-aware algebraic pre-passes (logarithmic-depth GHZ synthesis, hardware-native spanning trees, and fidelity-budgeted **Rosetta Core Compression**), optional client-toggleable static noise-aware layout optimization, and native gate-set optimization (`{ecr, cz, rz, sx, x}` on IBM Heavy-Hex; `{cz, rzz, rx, rz, sx, x}` on IBM Nighthawk; `{ZZPhase, PhasedX, Rz}` via noise-aware TK2-Weyl decomposition on Quantinuum). It complements downstream runtime error suppression (such as **Q-CTRL Fire Opal**) and runtime quantum error-correction (QEC) decoders rather than replacing them.
 
 > **Executive Benchmark Dossier:** Download the full technical evaluation summary (IBM Nighthawk r2/r3, IBM Heavy-Hex, Quantinuum H2, and Helios) at `https://<YOUR_DOMAIN>/benchmarks`.
 
@@ -14,8 +14,8 @@ Operating strictly at the **precompilation and circuit-preparation layer**, Rose
 
 | Target Key | Architecture | Qubits / Topology | Native Gate Set | Special Capabilities |
 | :--- | :--- | :--- | :--- | :--- |
-| **`ibm_heavy_hex`** | IBM Heavy-Hex | Dynamic Heavy-Hex lattice | `ecr`, `cz`, `rz`, `sx`, `x` | BFS spanning-tree GHZ, lookahead routing, $\Delta_{\text{op}}$-budgeted core compression |
-| **`ibm_nighthawk_r2`** | IBM Nighthawk r2 | 120Q (`10×12` 4-connected grid) | `cz`, `rzz`, `rx`, `rz`, `sx`, `x` | Degree-4 edge-error-aware contiguous layout, fractional `rzz`/`rx`, zero-SWAP embedding |
+| **`ibm_heavy_hex`** | IBM Heavy-Hex | Dynamic Heavy-Hex lattice | `ecr`, `cz`, `rz`, `sx`, `x` | BFS spanning-tree GHZ, lookahead routing, optional static noise-aware layout, $\Delta_{\text{op}}$-budgeted core compression |
+| **`ibm_nighthawk_r2`** | IBM Nighthawk r2 | 120Q (`10×12` 4-connected grid) | `cz`, `rzz`, `rx`, `rz`, `sx`, `x` | Optional degree-4 edge-error-aware contiguous layout, fractional `rzz`/`rx`, zero-SWAP embedding |
 | **`ibm_nighthawk_r3`** | IBM Nighthawk r3 | 520Q (`20×26` 4-connected grid) | `cz`, `rzz`, `rx`, `rz`, `sx`, `x` | Utility-scale 4-connected square-lattice routing & dynamic QEC-circuit safety |
 | **`quantinuum_h1`** | Quantinuum H1 | 20Q all-to-all (5 gate zones) | `ZZPhase`, `PhasedX`, `Rz` | Noise-aware TK2-Weyl optimization, log-depth GHZ |
 | **`quantinuum_h2`** | Quantinuum H2 | 56Q all-to-all (4 gate zones) | `ZZPhase`, `PhasedX`, `Rz` | Noise-aware TK2-Weyl optimization, log-depth GHZ, non-halting 56Q capacity warnings |
@@ -30,7 +30,7 @@ Operating strictly at the **precompilation and circuit-preparation layer**, Rose
 ### IBM Nighthawk Pipeline (`ibm_nighthawk_r2` & `ibm_nighthawk_r3`)
 * **Native 4-Connected Square-Lattice Topology:** Compiles directly onto exact `10×12` (120Q) and `20×26` (520Q) 2D square grids (or a live buyer-supplied coupling map), with automatic square-grid scaling if circuits exceed chip dimensions.
 * **Native Fractional Gate Support (`cz`, `rzz`, `rx`):** Preserves hardware-native fractional `rzz` and `rx` rotations for lower 2Q gate counts and shallower circuit depth.
-* **Edge-Error-Aware Contiguous Layout & Zero-SWAP Fast Paths:** Uses `SquareLatticeNoiseLayoutPass` with per-edge error scoring (`edge_errors`), preserving exact zero-SWAP embeddings for grid-native workloads (such as 2D Trotterized Ising and planar syndrome circuits) and building contiguous BFS patches on $\le 40\text{Q}$ workloads.
+* **Edge-Error-Aware Contiguous Layout & Zero-SWAP Fast Paths:** When static noise mitigation is enabled, `SquareLatticeNoiseLayoutPass` scores qubits using live coherence times and per-edge 2Q error rates (`edge_errors`), preserving exact zero-SWAP embeddings for grid-native workloads (such as 2D Trotterized Ising and planar syndrome circuits) and growing contiguous BFS patches on $\le 40\text{Q}$ workloads.
 * **Dynamic QEC-Circuit Safety:** Preserves mid-circuit measurements, active resets, and conditional feed-forward control flow across utility-scale widths (500Q+ on Nighthawk r3).
 
 ### Quantinuum H-Series & Helios Pipeline (`quantinuum_h1`, `quantinuum_h2`, `quantinuum_helios`)
@@ -48,7 +48,17 @@ Operating strictly at the **precompilation and circuit-preparation layer**, Rose
 | `routing_pass` | Scope | Mechanism | Best For |
 | :---: | :---: | :--- | :--- |
 | **`"single"`** | Any width (up to 520Q+) | Fast single-pass SABRE routing with terminal SWAP virtualization and zero-SWAP fast paths | Maximum throughput, utility-scale circuits, and Q-CTRL Fire Opal handoff |
-| **`"double"`** | $\le 40\text{Q}$ (auto-scales to `"single"` above 40Q) | Multi-candidate race across VF2 / multi-seed Best-of-3 SABRE, noise-seeded SABRE, and spectral lookahead routing | Lowest 2Q gate count and 2Q depth on dense mid-scale circuits |
+| **`"double"`** | $\le 40\text{Q}$ (auto-scales to `"single"` above 40Q) | Multi-candidate race across VF2 / multi-seed Best-of-3 SABRE, optional noise-seeded SABRE, and spectral lookahead routing | Lowest 2Q gate count and 2Q depth on dense mid-scale circuits |
+
+### Optional Static Noise Mitigation (`enable_noise_mitigation`)
+On IBM superconducting targets (`ibm_heavy_hex`, `ibm_nighthawk_r2`, `ibm_nighthawk_r3`), Rosetta includes **optional, zero-shot-overhead static noise-aware layout passes** that can be enabled or disabled per request directly from `rsp_client.py` (`compile()`, `compile_batch()`, `compile_and_run()`, and `encoder.auto_encode()`):
+
+| Setting | Behavior | Recommended For |
+| :---: | :--- | :--- |
+| **`enable_noise_mitigation=True`** *(default)* | Uses live daily calibration (`t1`, `t2`, per-edge 2Q `edge_errors`) and topology crosstalk penalties (degree-3 junctions on Heavy-Hex; interior degree-4 hubs on Nighthawk) to map circuits onto cleaner physical regions. On `routing_pass="double"`, the noise-seeded candidate is raced against purely geometric Best-of-3 SABRE and accepted only within a bounded overhead guard (`<= +10% + 1` 2Q gate when live calibration is supplied, or strict gate-count win otherwise). | Direct execution on real IBM Quantum hardware to reduce physical gate and decoherence errors with zero extra shot overhead. |
+| **`enable_noise_mitigation=False`** | Bypasses static noise layout passes completely and optimizes strictly for minimum 2Q gate count and depth. | Noiseless statevector simulation, strict geometric gate-count benchmarks, or external runtime routers (e.g., Q-CTRL Fire Opal). |
+
+Check `client.get_metrics(result)["noise_mitigation_active"]` and `result["diagnostics"]["topological_mitigation_score"]` to verify whether static noise mitigation was active on a given compile.
 
 ---
 
@@ -110,7 +120,7 @@ rosetta-verify --endpoint rosetta-precompiler-endpoint --region us-west-1
 rosetta-verify --endpoint rosetta-precompiler-endpoint --region us-west-1 --mode utility
 ```
 
-### 2. IBM Nighthawk r2 / r3 (`ibm_nighthawk_r2`, `ibm_nighthawk_r3`)
+### 2. IBM Nighthawk r2 / r3 (`ibm_nighthawk_r2`, `ibm_nighthawk_r3`) & Static Noise Toggle
 
 ```python
 from qiskit import QuantumCircuit
@@ -126,13 +136,14 @@ qc = QuantumCircuit(100)
 qc.append(QFTGate(100), range(100))
 qc = qc.decompose()
 
+# Direct IBM hardware run with optional static noise mitigation enabled
 result = client.compile(
     target=qc,
     target_hardware="ibm_nighthawk_r2",  # or "ibm_nighthawk_r3" (520Q) / "ibm_heavy_hex"
     routing_pass="single",
     epsilon=0.01,                        # Set epsilon=0.0 for strictly lossless compilation
     max_operator_error=0.01,             # Optional deterministic analytical error ceiling
-    enable_noise_mitigation=True,
+    enable_noise_mitigation=True,        # Set False for purely geometric compilation
     verify_digest=True,
 )
 
@@ -248,6 +259,7 @@ result = client.compile_batch(
     instance_type="ml.c5.2xlarge",
     routing_pass="single",
     epsilon=0.0,
+    enable_noise_mitigation=True,
     verify_digest=True,
 )
 compiled_qc = client.deserialize_result(result)
@@ -275,6 +287,7 @@ result = client.compile(
     target=qc,
     target_hardware="ibm_nighthawk_r2",
     backend=backend,
+    enable_noise_mitigation=True,
 )
 
 # Or run compile + local hardware submission in one call
@@ -282,6 +295,7 @@ run = client.compile_and_run(
     target=qc,
     target_hardware="ibm_nighthawk_r2",
     backend=backend,
+    enable_noise_mitigation=True,
     shots=4096,
 )
 ```
@@ -403,4 +417,4 @@ Benchmarked live against **Vanilla Qiskit Optimization Level 3**, a **Tuned Open
 ## SageMaker Container Interface Reference
 
 * **`GET /ping`**: Health check endpoint returning HTTP `200`.
-* **`POST /invocations`**: Accepts JSON (plain or gzip-compressed with `CustomAttributes="encoding=gzip"`, plus optional `stream=true` for NDJSON response streaming up to 8 min) containing `qiskit_qpy`, `circuit_dict`, `state_vector`, or `sparse_state`, plus `target_hardware`, `routing_pass` (`"single"` or `"double"`), `k_cs`, `epsilon`, `max_operator_error`, `enable_noise_mitigation`, `enforce_hw_angle_floor`, and optional `calibration`. Returns the compiled circuit payload, `diagnostics` (including `server_compile_ms`, `worker_peak_rss_mb`, `calibration_source`, `operator_error_bound`, `hw_angle_floor_error_bound`, `zzphase_fidelity_used`, `output_sha256`, `initial_layout`, and `final_layout`), and `metadata`.
+* **`POST /invocations`**: Accepts JSON (plain or gzip-compressed with `CustomAttributes="encoding=gzip"`, plus optional `stream=true` for NDJSON response streaming up to 8 min) containing `qiskit_qpy`, `circuit_dict`, `state_vector`, or `sparse_state`, plus `target_hardware`, `routing_pass` (`"single"` or `"double"`), `k_cs`, `epsilon`, `max_operator_error`, `enable_noise_mitigation` (`true`/`false`), `enforce_hw_angle_floor`, and optional `calibration`. Returns the compiled circuit payload, `diagnostics` (including `server_compile_ms`, `worker_peak_rss_mb`, `calibration_source`, `noise_mitigation_pass_active`, `topological_mitigation_score`, `operator_error_bound`, `hw_angle_floor_error_bound`, `zzphase_fidelity_used`, `output_sha256`, `initial_layout`, and `final_layout`), and `metadata`.
