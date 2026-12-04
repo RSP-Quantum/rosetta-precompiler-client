@@ -1220,6 +1220,17 @@ class RSPClient:
                 force_refresh=force_refresh_calibration,
             )
         )
+        hw_lower = target_hardware.lower()
+        is_quantinuum = hw_lower.startswith("quantinuum") or hw_lower in (
+            "h1",
+            "h2",
+            "helios",
+            "helios-1",
+        )
+        if is_quantinuum and float(epsilon) == 0.0 and calibration is None:
+            resolved_calibration = dict(resolved_calibration or {})
+            resolved_calibration["zzphase_fidelity"] = 1.0
+
         if resolved_calibration is not None:
             payload["calibration"] = resolved_calibration
 
@@ -1234,8 +1245,7 @@ class RSPClient:
         elif hasattr(target, "to_dict"):
             payload["circuit_dict"] = target.to_dict()
         elif isinstance(target, QuantumCircuit):
-            hw = target_hardware.lower()
-            if hw.startswith("quantinuum") or hw in ("h1", "h2", "helios", "helios-1"):
+            if is_quantinuum:
                 payload["circuit_dict"] = qiskit_to_tk(target).to_dict()
             else:
                 if routing_pass == "single":
