@@ -15,14 +15,17 @@ Supports:
   hardware calibration snapshots (coupling_map, t1, t2, basis_gates, edge_errors,
   and Quantinuum 2Q fidelity), isolated per (target_hardware, backend).
 - IBM Heavy-Hex (ibm_heavy_hex), IBM Nighthawk (ibm_nighthawk_r2, ibm_nighthawk_r3),
-  and Quantinuum H1 / H2 / Helios (quantinuum_h1, quantinuum_h2, quantinuum_helios).
-- Standard Routing (single/double), Rosetta Core Compression with deterministic
-  operator-norm error budgeting (max_operator_error), Spacetime QEC (L3),
-  Configurable-Gamma Clifford Doping (L2) with compact delta-patch hydration, and
-  Unified Clifford Doping Spacetime (L4).
+  and Quantinuum H1 / H2 / Helios (quantinuum_h1, quantinuum_h2, quantinuum_helios)
+  with strict lossless fidelity locking (zzphase_fidelity=1.0 at epsilon <= 0.0) and
+  Helios hardware angle-floor telemetry.
+- Standard Routing (single/double) and Rosetta Core Compression with deterministic
+  operator-norm error budgeting (max_operator_error). Experimental mitigation passes
+  (doped_clifford, spacetime_qec, doped_clifford_spacetime) are gated behind
+  `allow_experimental_mitigation=True`.
 - Direct client-side submission to Quantinuum, IBM Quantum, Amazon Braket, or
   Q-CTRL Fire Opal (both IBM Quantum Functions `q-ctrl/performance-management`
-  and standalone `fireopal` SDK) using the buyer's own credentials.
+  and standalone `fireopal` SDK) using logical zero-SWAP precompilation and
+  layout-preserving qubit compaction.
 """
 import base64
 import codecs
@@ -259,7 +262,7 @@ class DailyCalibrationCache:
         if edge_errors:
             cal["edge_errors"] = edge_errors
 
-        # 4. Quantinuum 2Q gate fidelity (if exposed by backend/device properties)
+        # 4. Quantinuum 2Q gate fidelity (H1 / H2 / Helios via backend_info.misc)
         try:
             if hasattr(backend, "backend_info") and backend.backend_info is not None:
                 misc = getattr(backend.backend_info, "misc", None) or {}
@@ -382,6 +385,7 @@ class RSPDataEncoder:
         force_refresh_calibration: bool = False,
         verify_digest: bool = False,
         stream: bool = False,
+        allow_experimental_mitigation: bool = False,
     ) -> Dict[str, Any]:
         if isinstance(data, list):
             data = np.array(data)
@@ -414,6 +418,7 @@ class RSPDataEncoder:
                 force_refresh_calibration=force_refresh_calibration,
                 verify_digest=verify_digest,
                 stream=stream,
+                allow_experimental_mitigation=allow_experimental_mitigation,
             )
         elif isinstance(data, dict):
             norm = np.sqrt(sum(abs(v) ** 2 for v in data.values()))
@@ -443,6 +448,7 @@ class RSPDataEncoder:
                 force_refresh_calibration=force_refresh_calibration,
                 verify_digest=verify_digest,
                 stream=stream,
+                allow_experimental_mitigation=allow_experimental_mitigation,
             )
         raise ValueError("Unsupported data type.")
 
@@ -584,6 +590,10 @@ class RSPClient:
         client = RSPClient(api_key="...", base_url="https://...")
     """
 
+    EXPERIMENTAL_ROUTING_PASSES = frozenset(
+        {"doped_clifford", "spacetime_qec", "doped_clifford_spacetime"}
+    )
+
     def __init__(
         self,
         endpoint_name: Optional[str] = None,
@@ -621,6 +631,76 @@ class RSPClient:
             ttl_seconds=calibration_ttl_seconds,
         )
         self.encoder = RSPDataEncoder(self)
+
+    @staticmethod
+    def _is_quantinuum_target(target_hardware: Optional[str]) -> bool:
+        hw_lower = (target_hardware or "").strip().lower()
+        return hw_lower.startswith("quantinuum") or hw_lower in (
+            "h1",
+            "h2",
+            "helios",
+            "helios-1",
+        )
+
+    @classmethod
+    def _validate_routing_pass(
+        cls,
+        routing_pass: str,
+        allow_experimental_mitigation: bool = False,
+    ) -> None:
+        if (
+            routing_pass in cls.EXPERIMENTAL_ROUTING_PASSES
+            and not allow_experimental_mitigation
+        ):
+            raise ValueError(
+                f"routing_pass='{routing_pass}' is currently disabled by default "
+                "(experimental). Use routing_pass='single' or 'double', or pass "
+                "allow_experimental_mitigation=True to opt in explicitly."
+            )
+
+    @staticmethod
+    def _build_logical_coupling_map(circuit: QuantumCircuit) -> List[List[int]]:
+        """
+        Constructs a symmetric coupling map containing all logical 2Q interactions
+        in `circuit` (plus a connected backbone chain) so the backend executes
+        Rosetta Core Compression with zero SWAP insertion when handing off to
+        third-party runtime routers such as Q-CTRL Fire Opal.
+        """
+        n = circuit.num_qubits
+        if n <= 1:
+            return []
+
+        edges = {(i, i + 1) for i in range(n - 1)}
+
+        work = circuit
+        for _ in range(3):
+            has_composite = any(
+                len(inst.qubits) > 2
+                and not isinstance(inst.operation, ControlFlowOp)
+                for inst in work.data
+            )
+            if not has_composite:
+                break
+            try:
+                work = work.decompose()
+            except Exception:
+                break
+
+        for inst in work.data:
+            op = inst.operation
+            if isinstance(op, ControlFlowOp) or op.name in ("barrier", "delay"):
+                continue
+            if len(inst.qubits) == 2:
+                u = work.find_bit(inst.qubits[0]).index
+                v = work.find_bit(inst.qubits[1]).index
+                if u != v:
+                    edges.add((min(u, v), max(u, v)))
+
+        sym_edges: List[List[int]] = []
+        for u, v in sorted(edges):
+            sym_edges.append([u, v])
+            sym_edges.append([v, u])
+        return sym_edges
 
     def refresh_calibration(
         self,
@@ -734,31 +814,69 @@ class RSPClient:
         )
 
     @staticmethod
+    def _resolve_logical_layout(
+        final_layout: Optional[Dict[Any, Any]] = None,
+        virtual_mapping: Optional[List[int]] = None,
+    ) -> Optional[Dict[int, int]]:
+        """
+        Maps original logical qubit indices to their final physical qubit indices,
+        reversing any client-side terminal SWAP virtualization.
+        """
+        if not final_layout:
+            return None
+        sent_layout = {int(k): int(v) for k, v in final_layout.items()}
+        if virtual_mapping and len(virtual_mapping) == len(sent_layout):
+            remapped = {
+                int(virtual_mapping[sent_l]): sent_layout[sent_l]
+                for sent_l in range(len(sent_layout))
+                if sent_l in sent_layout
+            }
+            if len(remapped) == len(sent_layout):
+                return remapped
+        return sent_layout
+
+    @classmethod
     def _compact_to_active_qubits(
+        cls,
         circuit: QuantumCircuit,
         final_layout: Optional[Dict[Any, Any]] = None,
+        virtual_mapping: Optional[List[int]] = None,
     ) -> QuantumCircuit:
         """
         Strips unused idle physical qubits from a device-width compiled circuit
-        (e.g., 120Q/520Q Nighthawk) so third-party error-suppression tools like
-        Q-CTRL Fire Opal receive a compact, logical-width QuantumCircuit.
+        (e.g., 120Q/520Q Nighthawk) while preserving exact logical qubit ordering
+        so third-party tools like Q-CTRL Fire Opal align bitstrings and observables.
         """
-        active_phys = set()
-        if final_layout:
-            for v in final_layout.values():
-                if int(v) < circuit.num_qubits:
-                    active_phys.add(int(v))
+        resolved_layout = cls._resolve_logical_layout(
+            final_layout=final_layout,
+            virtual_mapping=virtual_mapping,
+        )
+        ordered_phys: List[int] = []
+        seen: set = set()
+
+        if resolved_layout:
+            for log_idx in sorted(resolved_layout.keys()):
+                p = int(resolved_layout[log_idx])
+                if 0 <= p < circuit.num_qubits and p not in seen:
+                    ordered_phys.append(p)
+                    seen.add(p)
+
         for inst in circuit.data:
             if inst.operation.name not in ("barrier", "delay", "id"):
                 for q in inst.qubits:
-                    active_phys.add(circuit.find_bit(q).index)
+                    p = circuit.find_bit(q).index
+                    if p not in seen:
+                        ordered_phys.append(p)
+                        seen.add(p)
 
-        if not active_phys or len(active_phys) == circuit.num_qubits:
+        if not ordered_phys:
             return circuit.copy()
 
-        sorted_phys = sorted(active_phys)
-        phys_to_new = {p: i for i, p in enumerate(sorted_phys)}
-        compact = QuantumCircuit(len(sorted_phys), circuit.num_clbits)
+        if ordered_phys == list(range(circuit.num_qubits)):
+            return circuit.copy()
+
+        phys_to_new = {p: i for i, p in enumerate(ordered_phys)}
+        compact = QuantumCircuit(len(ordered_phys), circuit.num_clbits)
         compact.name = circuit.name
         for inst in circuit.data:
             if inst.operation.name in ("barrier", "delay"):
@@ -770,6 +888,20 @@ class RSPClient:
             mc = [compact.clbits[circuit.find_bit(c).index] for c in inst.clbits]
             compact.append(inst.operation, mq, mc)
         return compact
+
+    @staticmethod
+    def _has_logical_measurements(circuit: QuantumCircuit) -> bool:
+        return any(
+            inst.operation.name == "measure"
+            and not (
+                inst.clbits
+                and any(
+                    reg.name.startswith("syndrome")
+                    for reg, _ in circuit.find_bit(inst.clbits[0]).registers
+                )
+            )
+            for inst in circuit.data
+        )
 
     @classmethod
     def to_qasm2(
@@ -791,6 +923,7 @@ class RSPClient:
         )
         diagnostics = compile_result.get("diagnostics") or {}
         final_layout = diagnostics.get("final_layout")
+        virtual_mapping = compile_result.get("virtual_mapping")
 
         if isinstance(compiled_obj, Circuit):
             tk_copy = compiled_obj.copy()
@@ -807,13 +940,15 @@ class RSPClient:
         qasm_strings: List[str] = []
         for circ in circuits:
             qc = (
-                cls._compact_to_active_qubits(circ, final_layout=final_layout)
+                cls._compact_to_active_qubits(
+                    circ,
+                    final_layout=final_layout,
+                    virtual_mapping=virtual_mapping,
+                )
                 if compact_active_qubits
                 else circ.copy()
             )
-            if append_measurements and not any(
-                inst.operation.name == "measure" for inst in qc.data
-            ):
+            if append_measurements and not cls._has_logical_measurements(qc):
                 qc.measure_all()
             qasm_strings.append(qasm2.dumps(qc))
 
@@ -823,16 +958,20 @@ class RSPClient:
     def estimate_fire_opal_function_size(
         cls,
         circuits: List[QuantumCircuit],
+        routing_depth_factor: float = 1.5,
     ) -> str:
         """
         Computes the required Q-CTRL Performance Management `function_size`
-        ("S", "M", or "L") from active qubit count and 2Q gate depth:
-          - "S": <= 40 active qubits and <= 40 two-qubit depth
-          - "M": <= 100 active qubits and <= 100 two-qubit depth
-          - "L": > 100 active qubits or > 100 two-qubit depth
+        ("S", "M", or "L") from active qubit count and estimated post-routed
+        2Q gate depth (applying `routing_depth_factor` headroom to avoid
+        Q-CTRL error 4600 on unrouted logical circuits):
+          - "S": <= 40 active qubits and <= 40 estimated two-qubit depth
+          - "M": <= 100 active qubits and <= 100 estimated two-qubit depth
+          - "L": > 100 active qubits or > 100 estimated two-qubit depth
         """
         max_active = 0
         max_d2q = 0
+        scale = max(1.0, float(routing_depth_factor))
         for qc in circuits:
             active_qs = {
                 qc.find_bit(q).index
@@ -843,9 +982,10 @@ class RSPClient:
             max_active = max(max_active, len(active_qs) or qc.num_qubits)
             max_d2q = max(max_d2q, cls._two_qubit_depth(qc))
 
-        if max_active > 100 or max_d2q > 100:
+        est_routed_d2q = int(np.ceil(max_d2q * scale))
+        if max_active > 100 or est_routed_d2q > 100:
             return "L"
-        if max_active > 40 or max_d2q > 40:
+        if max_active > 40 or est_routed_d2q > 40:
             return "M"
         return "S"
 
@@ -868,6 +1008,8 @@ class RSPClient:
         # --- Shared preprocessing options ---
         compact_active_qubits: bool = True,
         append_measurements: bool = True,
+        routing_depth_factor: float = 1.5,
+        allow_experimental_mitigation: bool = False,
     ) -> Dict[str, Any]:
         """
         Submits Rosetta-precompiled circuit(s) to Q-CTRL Fire Opal for automated
@@ -883,10 +1025,19 @@ class RSPClient:
              Exports OpenQASM 2.0 and submits via the standalone `fire-opal`
              Python package (`fireopal.validate` + `fireopal.execute`).
         """
-        compiled_obj = self.deserialize_result(compile_result, hydrate_ensemble=True)
         diagnostics = compile_result.get("diagnostics") or {}
         metadata = compile_result.get("metadata") or {}
+        mitigation_level = int(metadata.get("mitigation_level", 1))
+        if mitigation_level in (2, 3, 4) and not allow_experimental_mitigation:
+            raise ValueError(
+                f"compile_result uses mitigation_level={mitigation_level} (L2/L3/L4), "
+                "which is incompatible with Q-CTRL Fire Opal runtime suppression. "
+                "Recompile with routing_pass='single' or use client.compile_and_run(..., fire_opal_mode=...)."
+            )
+
+        compiled_obj = self.deserialize_result(compile_result, hydrate_ensemble=True)
         final_layout = diagnostics.get("final_layout")
+        virtual_mapping = compile_result.get("virtual_mapping")
 
         if isinstance(compiled_obj, Circuit):
             tk_copy = compiled_obj.copy()
@@ -900,14 +1051,18 @@ class RSPClient:
         prepared_circuits: List[QuantumCircuit] = []
         for circ in raw_circuits:
             qc = (
-                self._compact_to_active_qubits(circ, final_layout=final_layout)
+                self._compact_to_active_qubits(
+                    circ,
+                    final_layout=final_layout,
+                    virtual_mapping=virtual_mapping,
+                )
                 if compact_active_qubits
                 else circ.copy()
             )
             if (
                 primitive.lower() == "sampler"
                 and append_measurements
-                and not any(inst.operation.name == "measure" for inst in qc.data)
+                and not self._has_logical_measurements(qc)
             ):
                 qc.measure_all()
             prepared_circuits.append(qc)
@@ -948,7 +1103,8 @@ class RSPClient:
                 raise ValueError("primitive must be 'sampler' or 'estimator'.")
 
             resolved_size = function_size or self.estimate_fire_opal_function_size(
-                prepared_circuits
+                prepared_circuits,
+                routing_depth_factor=routing_depth_factor,
             )
             run_options = dict(options or {})
             if prim == "sampler" and "default_shots" not in run_options:
@@ -1220,16 +1376,16 @@ class RSPClient:
                 force_refresh=force_refresh_calibration,
             )
         )
-        hw_lower = target_hardware.lower()
-        is_quantinuum = hw_lower.startswith("quantinuum") or hw_lower in (
-            "h1",
-            "h2",
-            "helios",
-            "helios-1",
-        )
-        if is_quantinuum and float(epsilon) == 0.0 and calibration is None:
+        is_quantinuum = self._is_quantinuum_target(target_hardware)
+
+        # Quantinuum H1 / H2 / Helios lossless fidelity safeguard:
+        # On strictly lossless runs (epsilon <= 0.0) without an explicit calibration
+        # override, lock zzphase_fidelity=1.0 and strip cached two_qubit_error_rate
+        # so DecomposeTK2 never silently truncates small rotations.
+        if is_quantinuum and float(epsilon) <= 0.0 and calibration is None:
             resolved_calibration = dict(resolved_calibration or {})
             resolved_calibration["zzphase_fidelity"] = 1.0
+            resolved_calibration.pop("two_qubit_error_rate", None)
 
         if resolved_calibration is not None:
             payload["calibration"] = resolved_calibration
@@ -1431,6 +1587,7 @@ class RSPClient:
         force_refresh_calibration: bool = False,
         verify_digest: bool = False,
         stream: bool = False,
+        allow_experimental_mitigation: bool = False,
     ) -> Dict[str, Any]:
         """
         Compiles a single circuit or state target via the configured SageMaker AI
@@ -1441,6 +1598,11 @@ class RSPClient:
         (`invoke_endpoint_with_response_stream`) for long-running single compiles
         between 60 s and 8 min without requiring Batch Transform.
         """
+        self._validate_routing_pass(
+            routing_pass=routing_pass,
+            allow_experimental_mitigation=allow_experimental_mitigation,
+        )
+
         if routing_pass == "double_statevector":
             if isinstance(target, QuantumCircuit):
                 return self.encoder.auto_encode(
@@ -1462,6 +1624,7 @@ class RSPClient:
                     force_refresh_calibration=force_refresh_calibration,
                     verify_digest=verify_digest,
                     stream=stream,
+                    allow_experimental_mitigation=allow_experimental_mitigation,
                 )
             raise ValueError("double_statevector requires a QuantumCircuit.")
 
@@ -1524,6 +1687,7 @@ class RSPClient:
         backend: Optional[Any] = None,
         force_refresh_calibration: bool = False,
         verify_digest: bool = False,
+        allow_experimental_mitigation: bool = False,
     ) -> Dict[str, Any]:
         """
         Annual / Enterprise License Workflow: Compiles high-volume offline jobs or
@@ -1534,6 +1698,11 @@ class RSPClient:
         Note: SageMaker Batch Transform is disabled on Pay-As-You-Go licenses. For
         Pay-As-You-Go single-circuit compiles up to 8 min, use `compile(..., stream=True)`.
         """
+        self._validate_routing_pass(
+            routing_pass=routing_pass,
+            allow_experimental_mitigation=allow_experimental_mitigation,
+        )
+
         payload, virtual_mapping, processed_target = self._build_payload(
             target=target,
             target_hardware=target_hardware,
@@ -1808,16 +1977,45 @@ class RSPClient:
         One-call enterprise workflow:
         1. Fetches/caches daily calibration data client-side (from backend or URL).
         2. Compiles inside the buyer's locked SageMaker AI endpoint (pass `stream=True`
-           in compile_kwargs for 60 s - 8 min Real-Time compiles).
+           in compile_kwargs for 60 s - 8 min Real-Time compiles). When
+           `fire_opal_mode` is set, automatically bypasses experimental L2/L3/L4
+           mitigation and performs zero-SWAP logical precompilation so Q-CTRL Fire
+           Opal owns physical routing and runtime error suppression.
         3. Submits the optimized circuit directly to quantum hardware (or Q-CTRL
            Fire Opal) using the buyer's local credentials.
         """
+        compile_calibration = calibration
+        effective_compile_kwargs = dict(compile_kwargs)
+
+        if fire_opal_mode is not None:
+            req_pass = effective_compile_kwargs.get("routing_pass")
+            if req_pass in self.EXPERIMENTAL_ROUTING_PASSES:
+                raise ValueError(
+                    f"routing_pass='{req_pass}' is incompatible with "
+                    f"fire_opal_mode='{fire_opal_mode}'. Fire Opal handles runtime "
+                    "error suppression; omit routing_pass or use 'single'."
+                )
+            effective_compile_kwargs["routing_pass"] = "single"
+            hw_lower = (target_hardware or "").strip().lower()
+            is_quantinuum = self._is_quantinuum_target(target_hardware)
+
+            if not is_quantinuum:
+                # Nighthawk's SquareLatticeNoiseLayoutPass has an exact identity
+                # zero-SWAP fast path; Heavy-Hex does not, so disable static layout there.
+                effective_compile_kwargs["enable_noise_mitigation"] = (
+                    hw_lower.startswith("ibm_nighthawk")
+                )
+                if compile_calibration is None and isinstance(target, QuantumCircuit):
+                    logical_cmap = self._build_logical_coupling_map(target)
+                    if logical_cmap:
+                        compile_calibration = {"coupling_map": logical_cmap}
+
         compile_result = self.compile(
             target=target,
             target_hardware=target_hardware,
-            calibration=calibration,
-            backend=backend,
-            **compile_kwargs,
+            calibration=compile_calibration,
+            backend=None if (fire_opal_mode is not None and compile_calibration is not None) else backend,
+            **effective_compile_kwargs,
         )
         submission = self.submit_to_hardware(
             compile_result=compile_result,
@@ -1963,6 +2161,7 @@ class RSPClient:
             "2_qubit_depth": avg_2q_depth,
             "2_qubit_gates": avg_2q,
             "zzphase_gates": zzphase_count,
+            "zzphase_fidelity_used": diagnostics.get("zzphase_fidelity_used"),
             "compressed_2q_gates": int(
                 diagnostics.get(
                     "compressed_2q_gates", diagnostics.get("pruned_2q_gates", 0)
@@ -1981,6 +2180,9 @@ class RSPClient:
                 diagnostics.get("hw_angle_floor_active", False)
             ),
             "hw_floored_gates": int(diagnostics.get("hw_floored_gates", 0)),
+            "hw_angle_floor_error_bound": float(
+                diagnostics.get("hw_angle_floor_error_bound", 0.0)
+            ),
             "fidelity_score": math_fidelity,
             "noise_mitigation_active": diagnostics.get(
                 "noise_mitigation_pass_active", False
