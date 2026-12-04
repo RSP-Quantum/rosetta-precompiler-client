@@ -39,7 +39,7 @@ from urllib.parse import urlparse
 import numpy as np
 import requests
 from pytket.circuit import Circuit, OpType
-from pytket.extensions.qiskit import tk_to_qiskit
+from pytket.extensions.qiskit import qiskit_to_tk, tk_to_qiskit
 from qiskit import ClassicalRegister, QuantumCircuit, qpy
 from qiskit.circuit.controlflow import ControlFlowOp
 from qiskit.circuit.library import IGate, RZGate, SGate, SdgGate, ZGate
@@ -1234,13 +1234,17 @@ class RSPClient:
         elif hasattr(target, "to_dict"):
             payload["circuit_dict"] = target.to_dict()
         elif isinstance(target, QuantumCircuit):
-            if routing_pass == "single":
-                processed_target, virtual_mapping = (
-                    VirtualSwapOptimizer.strip_terminal_swaps(target)
-                )
-            buf = io.BytesIO()
-            qpy.dump(processed_target, buf)
-            payload["qiskit_qpy"] = base64.b64encode(buf.getvalue()).decode("utf-8")
+            hw = target_hardware.lower()
+            if hw.startswith("quantinuum") or hw in ("h1", "h2", "helios", "helios-1"):
+                payload["circuit_dict"] = qiskit_to_tk(target).to_dict()
+            else:
+                if routing_pass == "single":
+                    processed_target, virtual_mapping = (
+                        VirtualSwapOptimizer.strip_terminal_swaps(target)
+                    )
+                buf = io.BytesIO()
+                qpy.dump(processed_target, buf)
+                payload["qiskit_qpy"] = base64.b64encode(buf.getvalue()).decode("utf-8")
         else:
             raise ValueError(
                 "Expected Qiskit QuantumCircuit, PyTKET Circuit, or dictionary."
@@ -1854,7 +1858,9 @@ class RSPClient:
             circuits = self._deserialize_qpy(compile_result["optimized_qiskit_qpy"])
         elif "optimized_circuit_dict" in compile_result:
             tk_circuit = Circuit.from_dict(compile_result["optimized_circuit_dict"])
-            circuits = [tk_to_qiskit(tk_circuit)]
+            tk_copy = tk_circuit.copy()
+            tk_copy.replace_implicit_wire_swaps()
+            circuits = [tk_to_qiskit(tk_copy)]
         else:
             raise ValueError(
                 "compile_result missing optimized_qiskit_qpy or optimized_circuit_dict."
