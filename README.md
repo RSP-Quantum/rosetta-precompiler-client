@@ -2,11 +2,11 @@
 
 **By RSP Quantum**
 
-A hardware-aware quantum precompiler deployed privately inside your AWS account via **Amazon SageMaker AI (AWS Marketplace)**. Engineered for utility-scale compilation across planar superconducting (**IBM Heavy-Hex**), 4-connected square-lattice (**IBM Nighthawk r2 / r3**), and all-to-all trapped-ion (**Quantinuum H1, H2, and Helios**) architectures.
+A formally verified, hardware-aware quantum precompiler deployed privately inside your AWS account via **Amazon SageMaker AI (AWS Marketplace)**. Engineered for utility-scale physical circuit compilation across planar superconducting (**IBM Heavy-Hex**), 4-connected square-lattice (**IBM Nighthawk r2 / r3**), and all-to-all trapped-ion (**Quantinuum H1, H2, and Helios**) architectures.
 
-Rosetta Precompiler combines structure-aware algebraic pre-passes (logarithmic-depth GHZ synthesis, hardware-native spanning trees, and fidelity-budgeted **Rosetta Core Compression**) with native gate-set optimization (`{ecr, cz, rz, sx, x}` on IBM Heavy-Hex; `{cz, rzz, rx, rz, sx, x}` on IBM Nighthawk; `{ZZPhase, PhasedX, Rz}` via noise-aware TK2-Weyl decomposition on Quantinuum) and multi-tier error mitigation (Spacetime QEC and Configurable-Gamma Clifford Doping with compact delta-patch QPD serialization).
+Operating strictly at the **precompilation and circuit-preparation layer**, Rosetta Precompiler combines structure-aware algebraic pre-passes (logarithmic-depth GHZ synthesis, hardware-native spanning trees, and fidelity-budgeted **Rosetta Core Compression**) with native gate-set optimization (`{ecr, cz, rz, sx, x}` on IBM Heavy-Hex; `{cz, rzz, rx, rz, sx, x}` on IBM Nighthawk; `{ZZPhase, PhasedX, Rz}` via noise-aware TK2-Weyl decomposition on Quantinuum). It complements downstream runtime error suppression (such as **Q-CTRL Fire Opal**) and runtime quantum error-correction (QEC) decoders rather than replacing them.
 
-> **Executive Benchmark Dossier:** Download the full technical evaluation summary (IBM Nighthawk r2/r3, IBM Heavy-Hex, and Quantinuum H2) at `https://<YOUR_DOMAIN>/benchmarks`.
+> **Executive Benchmark Dossier:** Download the full technical evaluation summary (IBM Nighthawk r2/r3, IBM Heavy-Hex, Quantinuum H2, and Helios) at `https://<YOUR_DOMAIN>/benchmarks`.
 
 ---
 
@@ -14,12 +14,12 @@ Rosetta Precompiler combines structure-aware algebraic pre-passes (logarithmic-d
 
 | Target Key | Architecture | Qubits / Topology | Native Gate Set | Special Capabilities |
 | :--- | :--- | :--- | :--- | :--- |
-| **`ibm_heavy_hex`** | IBM Heavy-Hex | Dynamic Heavy-Hex lattice | `ecr`, `cz`, `rz`, `sx`, `x` | BFS spanning-tree GHZ, lookahead routing, L1–L4 mitigation |
-| **`ibm_nighthawk_r2`** | IBM Nighthawk r2 | 120Q (`10×12` 4-connected grid) | `cz`, `rzz`, `rx`, `rz`, `sx`, `x` | Degree-4 crosstalk & edge-error-aware layout, fractional `rzz`/`rx` |
-| **`ibm_nighthawk_r3`** | IBM Nighthawk r3 | 520Q (`20×26` 4-connected grid) | `cz`, `rzz`, `rx`, `rz`, `sx`, `x` | Utility-scale 4-connected square-lattice routing & QEC |
+| **`ibm_heavy_hex`** | IBM Heavy-Hex | Dynamic Heavy-Hex lattice | `ecr`, `cz`, `rz`, `sx`, `x` | BFS spanning-tree GHZ, lookahead routing, $\Delta_{\text{op}}$-budgeted core compression |
+| **`ibm_nighthawk_r2`** | IBM Nighthawk r2 | 120Q (`10×12` 4-connected grid) | `cz`, `rzz`, `rx`, `rz`, `sx`, `x` | Degree-4 edge-error-aware contiguous layout, fractional `rzz`/`rx`, zero-SWAP embedding |
+| **`ibm_nighthawk_r3`** | IBM Nighthawk r3 | 520Q (`20×26` 4-connected grid) | `cz`, `rzz`, `rx`, `rz`, `sx`, `x` | Utility-scale 4-connected square-lattice routing & dynamic QEC-circuit safety |
 | **`quantinuum_h1`** | Quantinuum H1 | 20Q all-to-all (5 gate zones) | `ZZPhase`, `PhasedX`, `Rz` | Noise-aware TK2-Weyl optimization, log-depth GHZ |
 | **`quantinuum_h2`** | Quantinuum H2 | 56Q all-to-all (4 gate zones) | `ZZPhase`, `PhasedX`, `Rz` | Noise-aware TK2-Weyl optimization, log-depth GHZ, non-halting 56Q capacity warnings |
-| **`quantinuum_helios`** | Quantinuum Helios | 98Q all-to-all (8 gate zones / 4 parallel 2Q) | `ZZPhase`, `PhasedX`, `Rz` | `0.99921` default 2Q fidelity, deterministic hardware angle-floor enforcement (`Rzz >= 1e-4 rad`, `Rxy >= 3e-4 rad`) |
+| **`quantinuum_helios`** | Quantinuum Helios | 98Q all-to-all (8 gate zones / 4 parallel 2Q) | `ZZPhase`, `PhasedX`, `Rz` | `0.99921` default 2Q fidelity, strict lossless fidelity lock (`epsilon <= 0.0`), deterministic hardware angle-floor enforcement (`Rzz >= 1e-4 rad`, `Rxy >= 3e-4 rad`) |
 
 *(Target aliases `"h1"`, `"h2"`, `"helios"`, and `"helios-1"` are also accepted.)*
 
@@ -29,26 +29,26 @@ Rosetta Precompiler combines structure-aware algebraic pre-passes (logarithmic-d
 
 ### IBM Nighthawk Pipeline (`ibm_nighthawk_r2` & `ibm_nighthawk_r3`)
 * **Native 4-Connected Square-Lattice Topology:** Compiles directly onto exact `10×12` (120Q) and `20×26` (520Q) 2D square grids (or a live buyer-supplied coupling map), with automatic square-grid scaling if circuits exceed chip dimensions.
-* **Native Fractional Gate Support (`cz`, `rzz`, `rx`):** Preserves hardware-native fractional `rzz` and `rx` rotations for lower 2Q depth. During L2/L4 Clifford doping (`doped_clifford` / `doped_clifford_spacetime`), continuous `rx` is automatically excluded from the basis so all non-Clifford 1Q angles stay on virtual `rz` and are captured by the Clifford QPD orchestrator.
-* **Degree-4 Noise Mitigation & QEC:** Replaces Heavy-Hex degree-3 junction heuristics with interior degree-4 hub crosstalk penalties (`SquareLatticeDenseTNPass`, `SquareLatticeNoiseLayoutPass` with per-edge error scoring via `edge_errors`), interior-hub patch locking (`SquareLatticeSpacetimeLayout`), and degree-3/4 neighbor ancilla scheduling (`SquareLatticeSyndromeScheduler`).
+* **Native Fractional Gate Support (`cz`, `rzz`, `rx`):** Preserves hardware-native fractional `rzz` and `rx` rotations for lower 2Q gate counts and shallower circuit depth.
+* **Edge-Error-Aware Contiguous Layout & Zero-SWAP Fast Paths:** Uses `SquareLatticeNoiseLayoutPass` with per-edge error scoring (`edge_errors`), preserving exact zero-SWAP embeddings for grid-native workloads (such as 2D Trotterized Ising and planar syndrome circuits) and building contiguous BFS patches on $\le 40\text{Q}$ workloads.
+* **Dynamic QEC-Circuit Safety:** Preserves mid-circuit measurements, active resets, and conditional feed-forward control flow across utility-scale widths (500Q+ on Nighthawk r3).
 
 ### Quantinuum H-Series & Helios Pipeline (`quantinuum_h1`, `quantinuum_h2`, `quantinuum_helios`)
-* **Noise-Aware Native `{ZZPhase, PhasedX, Rz}` TK2-Weyl Optimization:** Eliminates the 2× `RZZ` gate inflation of standard CX-based compilation through native TK2-Weyl synthesis, commutation, and redundancy elimination calibrated to daily `zzphase_fidelity` (strictly locked to `1.0` on lossless `epsilon=0.0` runs unless overridden).
-* **Helios 98Q Profile & Hardware Angle-Floor Enforcement:** Supports Quantinuum Helios (98 qubits, 8 gate zones / 4 parallel 2Q zones, `0.99921` default 2Q fidelity). Set `enforce_hw_angle_floor=True` to deterministically remove rotations below Helios control-system minimums (`Rzz < 1e-4 rad`, `Rxy < 3e-4 rad`) while folding their exact analytical operator-norm error bound (`hw_angle_floor_error_bound`) into `operator_error_bound`.
+* **Noise-Aware Native `{ZZPhase, PhasedX, Rz}` TK2-Weyl Optimization:** Eliminates the 2× `RZZ` gate inflation of standard CX-based compilation through native TK2-Weyl synthesis, commutation, and redundancy elimination calibrated to daily `zzphase_fidelity`.
+* **Helios 98Q Profile & Lossless Fidelity Safeguards:** Supports Quantinuum Helios (98 qubits, 8 gate zones / 4 parallel 2Q zones, `0.99921` default 2Q fidelity on approximate runs). On strictly lossless compilations (`epsilon <= 0.0`) without an explicit per-request calibration override, both the server pipeline and `rsp_client.py` lock `zzphase_fidelity = 1.0` (stripping cached `two_qubit_error_rate`) so PyTKET's `DecomposeTK2` never silently truncates small rotations.
+* **Deterministic Hardware Angle-Floor Enforcement:** Set `enforce_hw_angle_floor=True` to deterministically remove rotations below Helios control-system minimums (`Rzz < 1e-4 rad`, `Rxy < 3e-4 rad`) while folding their exact analytical operator-norm error bound (`hw_angle_floor_error_bound`) directly into `operator_error_bound` (surfaced in `client.get_metrics()` alongside `zzphase_fidelity_used`).
 * **Verified Logarithmic-Depth GHZ Synthesis:** Synthesizes $N$-qubit GHZ circuits into a balanced binary tree with exact two-qubit depth $\lceil \log_2 N \rceil$ (`56Q H2 GHZ` in **2Q depth 6**; `1,000Q GHZ` in **2Q depth 10**), guarded by equivalence checks.
-* **Fidelity-Budgeted Rosetta Core Compression:** Driven by `epsilon` (strictly lossless at `epsilon=0.0`) with optional hard analytical error ceiling `max_operator_error`, leaving standalone Clifford entanglers untouched.
-* **Utility-Scale Linear-Time Fast Path & Dynamic QEC Safety:** Automatically switches to linear-time TK2 synthesis above 40 qubits or 1,500 2Q gates and disables implicit wire swaps whenever mid-circuit measurements, resets, or classical conditionals are present.
+* **Fidelity-Budgeted Rosetta Core Compression:** Driven by `epsilon` (strictly lossless at `epsilon=0.0`) with smallest-angle-first budget allocation, optimal 1Q marginal retention, and optional hard analytical operator-norm ceiling `max_operator_error`, leaving standalone Clifford entanglers untouched.
+* **Utility-Scale Linear-Time Fast Path & Dynamic Circuit Safety:** Automatically switches to linear-time TK2 synthesis above 40 qubits or 1,500 2Q gates and disables implicit wire swaps whenever mid-circuit measurements, resets, or classical conditionals are present.
 
-### IBM Heavy-Hex Pipeline (`ibm_heavy_hex`) & Multi-Tier Error Mitigation
+### IBM Heavy-Hex Pipeline (`ibm_heavy_hex`) & Planar Routing Modes
 * **Topology-Aware Spanning-Tree GHZ Synthesis:** Maps GHZ circuits onto an exact $N-1$ SWAP-free BFS spanning tree centered on the Heavy-Hex lattice (`1,000Q GHZ` in **402 ms server time / 0.67 s E2E** at 2Q depth 57).
-* **Compact Delta-Patch QPD Ensembles (L2/L4):** Configurable `max_gamma` and `max_doped_gates` ceilings with `compact_ensemble=True` (default), transmitting one ISA-routed skeleton plus a compact delta-patch manifest (~100× smaller than serializing $N$ full QPY circuits) hydrated locally via `client.deserialize_result()` and recombined with `client.recombine_qpd_expectation()`.
+* **Two Production Planar Routing Modes:**
 
-| Level | `routing_pass` | Mechanism | Best For |
-| :---: | :--- | :--- | :--- |
-| **L1** | `"single"` / `"double"` | High-speed planar routing (`single` for utility-scale width; `double` for dense mid-scale circuits) | Maximum throughput & lowest gate count |
-| **L2** | `"doped_clifford"` | Exact quadrant-aware Clifford doping with configurable `max_gamma` / `max_doped_gates` and compact QPD hydration | Non-Clifford variational & phase workloads |
-| **L3** | `"spacetime_qec"` | Crosstalk-aware patch locking with periodic ancilla syndrome extraction | Crosstalk avoidance & live syndrome telemetry |
-| **L4** | `"doped_clifford_spacetime"` | Unified Clifford doping over a locked Spacetime QEC patch | High-noise hardware runs requiring suppression + mitigation |
+| `routing_pass` | Scope | Mechanism | Best For |
+| :---: | :---: | :--- | :--- |
+| **`"single"`** | Any width (up to 520Q+) | Fast single-pass SABRE routing with terminal SWAP virtualization and zero-SWAP fast paths | Maximum throughput, utility-scale circuits, and Q-CTRL Fire Opal handoff |
+| **`"double"`** | $\le 40\text{Q}$ (auto-scales to `"single"` above 40Q) | Multi-candidate race across VF2 / multi-seed Best-of-3 SABRE, noise-seeded SABRE, and spectral lookahead routing | Lowest 2Q gate count and 2Q depth on dense mid-scale circuits |
 
 ---
 
@@ -156,18 +156,64 @@ qc.h(0)
 for i in range(15):
     qc.cx(i, i + 1)
 
-result = client.compile(
+# Strictly lossless compilation (automatically locks zzphase_fidelity=1.0)
+lossless_res = client.compile(
     target=qiskit_to_tk(qc),
-    target_hardware="quantinuum_h2",       # Also supports "quantinuum_h1", "quantinuum_helios"
-    epsilon=0.01,
-    max_operator_error=0.01,
+    target_hardware="quantinuum_helios",  # Also supports "quantinuum_h1", "quantinuum_h2"
+    epsilon=0.0,
     verify_digest=True,
 )
 
-print(client.get_metrics(result, target=qc))
+# Error-budgeted approximate compilation with Helios angle-floor enforcement
+approx_res = client.compile(
+    target=qiskit_to_tk(qc),
+    target_hardware="quantinuum_helios",
+    epsilon=0.01,
+    max_operator_error=0.01,
+    enforce_hw_angle_floor=True,          # Floors Rzz < 1e-4 rad & Rxy < 3e-4 rad analytically
+    verify_digest=True,
+)
+
+print(client.get_metrics(approx_res, target=qc))
 ```
 
-### 4. Long-Running Single Compiles (Streaming) & Enterprise Batch Transform
+### 4. Q-CTRL Fire Opal Integration (Zero-SWAP Logical Precompilation)
+
+When `fire_opal_mode` is set in `client.compile_and_run()`, `rsp_client.py` automatically performs **zero-SWAP logical precompilation** (supplying a logical interaction coupling map so Rosetta applies $\Delta_{\text{op}}$-budgeted compression without injecting redundant SWAPs before Fire Opal routes), preserves exact logical qubit ordering during active-qubit compaction, and estimates Q-CTRL `function_size` (`"S"`, `"M"`, `"L"`) with routing-depth headroom:
+
+```python
+# Option A: IBM Quantum Functions (`q-ctrl/performance-management`) on Nighthawk
+out = client.compile_and_run(
+    target=qc,
+    target_hardware="ibm_nighthawk_r2",
+    epsilon=0.01,
+    max_operator_error=0.01,
+    fire_opal_mode="qiskit_function",
+    fire_opal_kwargs={
+        "backend_name": "ibm_phoenix",
+        "primitive": "sampler",      # or "estimator" with "observables": "Z" * n
+        "shots": 2048,
+    },
+)
+
+# Option B: Standalone `fire-opal` SDK (OpenQASM 2.0 + validate + execute)
+out = client.compile_and_run(
+    target=qc,
+    target_hardware="ibm_nighthawk_r2",
+    epsilon=0.01,
+    fire_opal_mode="fireopal_sdk",
+    fire_opal_kwargs={
+        "backend_name": "ibm_phoenix",
+        "credentials": fo_credentials,
+        "validate_circuits": True,
+        "shots": 2048,
+    },
+)
+```
+
+*(You can also export any compiled result directly to OpenQASM 2.0 via `client.to_qasm2(result)`.)*
+
+### 5. Long-Running Single Compiles (Streaming) & Enterprise Batch Transform
 
 Most utility-scale workloads complete in under a few seconds on a standard Real-Time endpoint (e.g., 520Q Nighthawk r3 GHZ in ~990 ms; 500Q 2D Trotter in ~2.04 s). `rsp_client.py` automatically gzip-compresses payloads above 64 KB to stay well within SageMaker's 25 MB Real-Time limit.
 
@@ -205,23 +251,6 @@ result = client.compile_batch(
     verify_digest=True,
 )
 compiled_qc = client.deserialize_result(result)
-```
-
-### 5. L2 / L4 Configurable-Gamma Clifford Doping & Hardware Submission
-
-```python
-result = client.compile(
-    target=qc,
-    target_hardware="ibm_nighthawk_r2",
-    routing_pass="doped_clifford",
-    pec_samples=100,
-    max_gamma=4.0,
-    compact_ensemble=True,   # Transmits 1 skeleton + compact delta-patch manifest
-)
-
-# Hydrate all 100 Clifford kernels locally or submit directly with buyer credentials
-kernels = client.deserialize_result(result, hydrate_ensemble=True)
-# unbiased_expval = client.recombine_qpd_expectation(kernel_expvals, result)
 ```
 
 ---
@@ -311,7 +340,7 @@ quantinuum_cal = {
 
 Benchmarked live against **Vanilla Qiskit Optimization Level 3**, a **Tuned Open-Source Stack** (multi-seed Best-of-3 SABRE on IBM; hand-tuned open-source TK2-Weyl pipeline on Quantinuum), and **PyTKET Standard** using isolated OS subprocesses on identical hardware coupling maps and native gate sets.
 
-* **Isolated Telemetry:** Every engine runs in a fresh OS subprocess reporting pure compilation time and true per-process Linux `/proc/self/status` (`VmHWM`) peak RAM (keeping Nighthawk r2/r3 utility-scale workloads between **465 MB and 519 MB**).
+* **Isolated Telemetry:** Every engine runs in a fresh OS subprocess reporting pure compilation time and true per-process Linux `/proc/self/status` (`VmHWM`) peak RAM (keeping Nighthawk r2/r3 utility-scale workloads between **464.5 MB and 519.4 MB**).
 * **Cryptographic Audit Trail:** All lossless outputs are hashed and archived with SHA-256 QPY/PyTKET receipts.
 
 ### Track 1A: Strictly Lossless Compilation (`epsilon=0.0`) — IBM Nighthawk r2 (`10×12`, 120Q, `{cz, rzz, rx, rz, sx, x}`)
@@ -342,36 +371,24 @@ Benchmarked live against **Vanilla Qiskit Optimization Level 3**, a **Tuned Open
 | Track / Workload | Target | Rosetta (2Q / 2Q Depth) | Qiskit L3 (2Q / 2Q Depth) | Tuned OSS (2Q / 2Q Depth) | PyTKET Std (2Q / 2Q Depth) | Rosetta vs. QK / TK Time | Verification / Error Bound |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
 | **T2: 100Q QFT** *($\epsilon=0.01$, unconstr.)* | `ibm_nighthawk_r2` | **1,965 / 993** | 2,639 / 1,131 | 2,639 / 1,131 | 2,946 / 1,235 | 1.65 s vs. 0.60 / 9.12 s | 4,521 compr.; $\Delta_{\text{op}} \le 3.657$ (QK deg=93) |
-| **T2: 100Q QFT** *($\Delta_{\text{op}} \le 0.01$)* | `ibm_nighthawk_r2` | **4,697 / 1,405** | 5,030 / 1,600 | 4,916 / **1,324** | 6,676 / 1,972 | 3.09 s vs. 1.33 / 15.63 s | 3,760 compr.; $\Delta_{\text{op}} \le 0.0100$ (QK deg=85) |
+| **T2: 100Q QFT** *($\Delta_{\text{op}} \le 0.01$)* | `ibm_nighthawk_r2` | **4,697** / 1,405 | 5,030 / 1,600 | 4,916 / **1,324** | 6,676 / 1,972 | 3.09 s vs. 1.33 / 15.63 s | 3,760 compr.; $\Delta_{\text{op}} \le 0.0100$ (QK deg=85) |
 | **T2: 56Q QFT** *($\epsilon=0.01$, unconstr.)* | `quantinuum_h2` | **315 / 109** | 364 / 109 | 364 / 109 | 728 / 218 | 2.55 s vs. 0.27 / 15.86 s | 1,225 compr.; $\Delta_{\text{op}} \le 0.589$ (BL deg=48) |
 | **T2: 56Q QFT** *($\Delta_{\text{op}} \le 0.01$)* | `quantinuum_h2` | **584 / 109** | 637 / 109 | 637 / 109 | 1,274 / 218 | 3.88 s vs. 0.31 / 29.41 s | 956 compr.; $\Delta_{\text{op}} \le 0.0100$ (BL deg=42) |
 | **T3: 56Q GHZ** *($\epsilon=0.0$)* | `quantinuum_h2` | **55 / 6** | 55 / 55 | — | 55 / 55 | 817 ms vs. 0.21 / 1.27 s | `STIM_EXACT_GHZ_VERIFIED (56Q)` |
 | **T3: 120Q GHZ** *($\epsilon=0.0$)* | `ibm_nighthawk_r2` | **119 / 13** | TIMEOUT (>45 s) | — | 143 / 143 | **818 ms** vs. >45 / 0.78 s | `STIM_EXACT_GHZ_VERIFIED (120Q)` |
 | **T3: 520Q GHZ** *($\epsilon=0.0$)* | `ibm_nighthawk_r3` | **519 / 41** | TIMEOUT (>45 s) | — | 780 / 565 | **990 ms** vs. >45 / 7.09 s | `STIM_EXACT_GHZ_VERIFIED (520Q)` |
 
-### Track 4: Utility-Scale Non-GHZ & Dynamic QEC (`56Q–500Q`, Lossless `epsilon=0.0`)
+### Track 4: Utility-Scale Non-GHZ & Dynamic QEC-Circuit Compilation (`56Q–500Q`, Lossless `epsilon=0.0`)
 
 | Workload (Cap) | Target | Rosetta (2Q / 2Q Depth) | Qiskit L3 (2Q / 2Q Depth) | PyTKET Std (2Q / 2Q Depth) | Rosetta Time | Qiskit / PyTKET Time | Peak RAM (R / QK / TK MB) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **120Q 2D Trotter** *(60 s)* | `ibm_nighthawk_r2` | **1,090 / 20** | **1,090 / 20** | 2,917 / 289 | **965 ms** | 0.34 s / 4.46 s | 480.1 / 361.2 / 386.8 |
 | **120Q 3-Reg QAOA** *(60 s)* | `ibm_nighthawk_r2` | 2,352 / 269 | **2,242 / 249** | 3,699 / 487 | **8.31 s** | 21.56 s / 9.19 s | 492.1 / 367.9 / 388.7 |
 | **500Q 2D Trotter** *(45 s)* | `ibm_nighthawk_r3` | **4,775 / 20** | **4,775 / 20** | TIMEOUT (>45 s) | **2.04 s** | 1.14 s / >45 s | 519.4 / 381.8 / — |
-| **500Q Dynamic QEC** *(180 s)* | `ibm_nighthawk_r3` | **1,497 / 503** | **1,497 / 503** | CRASH\* | **3.11 s** | 0.63 s / Crash | 510.8 / 395.4 / — |
-| **56Q Dynamic QEC** *(60 s)* | `quantinuum_h2` | **165 / 59** | **165 / 59** | **165 / 59** | **1.27 s** | 0.31 s / 4.64 s | 464.5 / 349.8 / 340.5 |
+| **500Q Dynamic QEC-Circuit** *(180 s)* | `ibm_nighthawk_r3` | **1,497 / 503** | **1,497 / 503** | CRASH\* | **3.11 s** | 0.63 s / Crash | 510.8 / 395.4 / — |
+| **56Q Dynamic QEC-Circuit** *(60 s)* | `quantinuum_h2` | **165 / 59** | **165 / 59** | **165 / 59** | **1.27 s** | 0.31 s / 4.64 s | 464.5 / 349.8 / 340.5 |
 
 *\*PyTKET's `DefaultMappingPass` raises `RuntimeError: CommutableMeasuresPredicate` on mid-circuit measurement/reset cycles.*
-
-### Track 5: Nighthawk r2 L2/L4 Clifford Doping Budget Scaling (`k ∈ {4, 8, 16, 32, 64}`)
-
-| Non-Clifford ($k$) | Qiskit L3 MSE | Rosetta L1 MSE | Rosetta L2 (Doped \| $\gamma$ ($\gamma^2$) \| MSE) | Rosetta L3 MSE | L2 Compile Time |
-| :---: | :---: | :---: | :--- | :---: | :---: |
-| **4** | `2.93e-04` | `3.03e-04` | 4 / 4 \| $\gamma=2.65$ (7.0×) \| **`2.12e-05`** | `9.53e-03` | 967.7 ms |
-| **8** | `1.28e-04` | `1.41e-04` | 4 / 8 \| $\gamma=3.51$ (12.3×) \| **`1.84e-06`** | `6.52e-03` | 874.1 ms |
-| **16** | `1.94e-06` | `1.94e-06` | 4 / 16 \| $\gamma=2.18$ (4.7×) \| `5.10e-03` | `1.22e-04` | 756.8 ms |
-| **32** | `4.44e-04` | `4.64e-04` | 4 / 32 \| $\gamma=3.35$ (11.2×) \| **`3.39e-04`** | `9.15e-03` | 1.35 s |
-| **64** | `4.47e-04` | **`4.25e-04`** | 4 / 64 \| $\gamma=2.78$ (7.7×) \| `4.76e-04` | `9.59e-03` | 875.1 ms |
-
-*(Note: Rosetta automatically strips continuous `rx` from the Nighthawk L2/L4 basis so all non-Clifford 1Q angles remain on virtual `rz` for exact quadrant-aware QPD decomposition. `L4` unified compiled in 904 ms at $k=16$ with $\gamma=2.48$, 6.1×, MSE `3.21e-04`.)*
 
 ---
 
@@ -386,4 +403,4 @@ Benchmarked live against **Vanilla Qiskit Optimization Level 3**, a **Tuned Open
 ## SageMaker Container Interface Reference
 
 * **`GET /ping`**: Health check endpoint returning HTTP `200`.
-* **`POST /invocations`**: Accepts JSON (plain or gzip-compressed with `CustomAttributes="encoding=gzip"`, plus optional `stream=true` for NDJSON response streaming up to 8 min) containing `qiskit_qpy`, `circuit_dict`, `state_vector`, or `sparse_state`, plus `target_hardware`, `routing_pass`, `k_cs`, `epsilon`, `max_operator_error`, `enable_noise_mitigation`, `pec_samples`, `max_gamma`, `max_doped_gates`, `compact_ensemble`, `enforce_hw_angle_floor`, and optional `calibration`. Returns compiled circuit payload, `diagnostics` (including `server_compile_ms`, `worker_peak_rss_mb`, `calibration_source`, `operator_error_bound`, `output_sha256`, `initial_layout`, and `final_layout`), and `metadata`.
+* **`POST /invocations`**: Accepts JSON (plain or gzip-compressed with `CustomAttributes="encoding=gzip"`, plus optional `stream=true` for NDJSON response streaming up to 8 min) containing `qiskit_qpy`, `circuit_dict`, `state_vector`, or `sparse_state`, plus `target_hardware`, `routing_pass` (`"single"` or `"double"`), `k_cs`, `epsilon`, `max_operator_error`, `enable_noise_mitigation`, `enforce_hw_angle_floor`, and optional `calibration`. Returns the compiled circuit payload, `diagnostics` (including `server_compile_ms`, `worker_peak_rss_mb`, `calibration_source`, `operator_error_bound`, `hw_angle_floor_error_bound`, `zzphase_fidelity_used`, `output_sha256`, `initial_layout`, and `final_layout`), and `metadata`.
