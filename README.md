@@ -4,7 +4,7 @@
 
 A formally verified, hardware-aware quantum precompiler deployed privately inside your AWS account via **Amazon SageMaker AI (AWS Marketplace)**. Engineered for utility-scale physical circuit compilation across planar superconducting (**IBM Heavy-Hex**), 4-connected square-lattice (**IBM Nighthawk r2 / r3**), and all-to-all trapped-ion (**Quantinuum H1, H2, and Helios**) architectures.
 
-Operating strictly at the **precompilation and circuit-preparation layer**, Rosetta Precompiler combines structure-aware algebraic pre-passes (logarithmic-depth GHZ synthesis, hardware-native spanning trees, and fidelity-budgeted **Rosetta Core Compression**), optional client-toggleable static noise-aware layout optimization, and native gate-set optimization (`{ecr, cz, rz, sx, x}` on IBM Heavy-Hex; `{cz, rzz, rx, rz, sx, x}` on IBM Nighthawk; `{ZZPhase, PhasedX, Rz}` via noise-aware TK2-Weyl decomposition on Quantinuum). It complements downstream runtime error suppression (such as **Q-CTRL Fire Opal**) and runtime quantum error-correction (QEC) decoders rather than replacing them.
+Operating strictly at the **precompilation and circuit-preparation layer**, Rosetta Precompiler combines structure-aware algebraic pre-passes (logarithmic-depth GHZ synthesis, hardware-native spanning trees, and fidelity-budgeted **Rosetta Core Compression**), optional client-toggleable static noise-aware layout optimization, and native gate-set optimization (`{ecr, cz, rz, sx, x}` on IBM Heavy-Hex; `{cz, rzz, rx, rz, sx, x}` on IBM Nighthawk; `{ZZPhase, PhasedX, Rz}` via noise-aware native two-qubit synthesis on Quantinuum). It complements downstream runtime error suppression (such as **Q-CTRL Fire Opal**) and runtime quantum error-correction (QEC) decoders rather than replacing them.
 
 > **Executive Benchmark Dossier:** Download the full technical evaluation summary (IBM Nighthawk r2/r3, IBM Heavy-Hex, Quantinuum H2, and Helios) at `https://<YOUR_DOMAIN>/benchmarks`.
 
@@ -14,11 +14,11 @@ Operating strictly at the **precompilation and circuit-preparation layer**, Rose
 
 | Target Key | Architecture | Qubits / Topology | Native Gate Set | Special Capabilities |
 | :--- | :--- | :--- | :--- | :--- |
-| **`ibm_heavy_hex`** | IBM Heavy-Hex | Dynamic Heavy-Hex lattice | `ecr`, `cz`, `rz`, `sx`, `x` | BFS spanning-tree GHZ, lookahead routing, optional static noise-aware layout, $\Delta_{\text{op}}$-budgeted core compression |
-| **`ibm_nighthawk_r2`** | IBM Nighthawk r2 | 120Q (`10×12` 4-connected grid) | `cz`, `rzz`, `rx`, `rz`, `sx`, `x` | Optional degree-4 edge-error-aware contiguous layout, fractional `rzz`/`rx`, zero-SWAP embedding |
+| **`ibm_heavy_hex`** | IBM Heavy-Hex | Dynamic Heavy-Hex lattice | `ecr`, `cz`, `rz`, `sx`, `x` | Spanning-tree GHZ, adaptive multi-pass routing, optional static noise-aware layout, $\Delta_{\text{op}}$-budgeted core compression |
+| **`ibm_nighthawk_r2`** | IBM Nighthawk r2 | 120Q (`10×12` 4-connected grid) | `cz`, `rzz`, `rx`, `rz`, `sx`, `x` | Optional edge-error-aware contiguous layout, fractional `rzz`/`rx`, zero-SWAP embedding |
 | **`ibm_nighthawk_r3`** | IBM Nighthawk r3 | 520Q (`20×26` 4-connected grid) | `cz`, `rzz`, `rx`, `rz`, `sx`, `x` | Utility-scale 4-connected square-lattice routing & dynamic QEC-circuit safety |
-| **`quantinuum_h1`** | Quantinuum H1 | 20Q all-to-all (5 gate zones) | `ZZPhase`, `PhasedX`, `Rz` | Noise-aware TK2-Weyl optimization, log-depth GHZ |
-| **`quantinuum_h2`** | Quantinuum H2 | 56Q all-to-all (4 gate zones) | `ZZPhase`, `PhasedX`, `Rz` | Noise-aware TK2-Weyl optimization, log-depth GHZ, non-halting 56Q capacity warnings |
+| **`quantinuum_h1`** | Quantinuum H1 | 20Q all-to-all (5 gate zones) | `ZZPhase`, `PhasedX`, `Rz` | Noise-aware native 2Q synthesis, log-depth GHZ |
+| **`quantinuum_h2`** | Quantinuum H2 | 56Q all-to-all (4 gate zones) | `ZZPhase`, `PhasedX`, `Rz` | Noise-aware native 2Q synthesis, log-depth GHZ, non-halting 56Q capacity warnings |
 | **`quantinuum_helios`** | Quantinuum Helios | 98Q all-to-all (8 gate zones / 4 parallel 2Q) | `ZZPhase`, `PhasedX`, `Rz` | `0.99921` default 2Q fidelity, strict lossless fidelity lock (`epsilon <= 0.0`), deterministic hardware angle-floor enforcement (`Rzz >= 1e-4 rad`, `Rxy >= 3e-4 rad`) |
 
 *(Target aliases `"h1"`, `"h2"`, `"helios"`, and `"helios-1"` are also accepted.)*
@@ -30,32 +30,32 @@ Operating strictly at the **precompilation and circuit-preparation layer**, Rose
 ### IBM Nighthawk Pipeline (`ibm_nighthawk_r2` & `ibm_nighthawk_r3`)
 * **Native 4-Connected Square-Lattice Topology:** Compiles directly onto exact `10×12` (120Q) and `20×26` (520Q) 2D square grids (or a live buyer-supplied coupling map), with automatic square-grid scaling if circuits exceed chip dimensions.
 * **Native Fractional Gate Support (`cz`, `rzz`, `rx`):** Preserves hardware-native fractional `rzz` and `rx` rotations for lower 2Q gate counts and shallower circuit depth.
-* **Edge-Error-Aware Contiguous Layout & Zero-SWAP Fast Paths:** When static noise mitigation is enabled, `SquareLatticeNoiseLayoutPass` scores qubits using live coherence times and per-edge 2Q error rates (`edge_errors`), preserving exact zero-SWAP embeddings for grid-native workloads (such as 2D Trotterized Ising and planar syndrome circuits) and growing contiguous BFS patches on $\le 40\text{Q}$ workloads.
+* **Edge-Error-Aware Contiguous Layout & Zero-SWAP Fast Paths:** When static noise mitigation is enabled, Rosetta scores physical qubits using live coherence times and per-edge 2Q error rates (`edge_errors`), preserving exact zero-SWAP embeddings on grid-native workloads (such as 2D Trotterized Ising and planar syndrome circuits) while scaling cleanly to utility-scale non-planar workloads.
 * **Dynamic QEC-Circuit Safety:** Preserves mid-circuit measurements, active resets, and conditional feed-forward control flow across utility-scale widths (500Q+ on Nighthawk r3).
 
 ### Quantinuum H-Series & Helios Pipeline (`quantinuum_h1`, `quantinuum_h2`, `quantinuum_helios`)
-* **Noise-Aware Native `{ZZPhase, PhasedX, Rz}` TK2-Weyl Optimization:** Eliminates the 2× `RZZ` gate inflation of standard CX-based compilation through native TK2-Weyl synthesis, commutation, and redundancy elimination calibrated to daily `zzphase_fidelity`.
-* **Helios 98Q Profile & Lossless Fidelity Safeguards:** Supports Quantinuum Helios (98 qubits, 8 gate zones / 4 parallel 2Q zones, `0.99921` default 2Q fidelity on approximate runs). On strictly lossless compilations (`epsilon <= 0.0`) without an explicit per-request calibration override, both the server pipeline and `rsp_client.py` lock `zzphase_fidelity = 1.0` (stripping cached `two_qubit_error_rate`) so PyTKET's `DecomposeTK2` never silently truncates small rotations.
+* **Noise-Aware Native `{ZZPhase, PhasedX, Rz}` Synthesis:** Eliminates the 2× `RZZ` gate inflation of standard CX-based compilation through native two-qubit synthesis, commutation, and redundancy elimination calibrated to daily `zzphase_fidelity`.
+* **Helios 98Q Profile & Lossless Fidelity Safeguards:** Supports Quantinuum Helios (98 qubits, 8 gate zones / 4 parallel 2Q zones, `0.99921` default 2Q fidelity on approximate runs). On strictly lossless compilations (`epsilon <= 0.0`) without an explicit per-request calibration override, both the server pipeline and `rsp_client.py` lock `zzphase_fidelity = 1.0` and prevent cached error rates from triggering lossy synthesis so small rotations are never silently truncated.
 * **Deterministic Hardware Angle-Floor Enforcement:** Set `enforce_hw_angle_floor=True` to deterministically remove rotations below Helios control-system minimums (`Rzz < 1e-4 rad`, `Rxy < 3e-4 rad`) while folding their exact analytical operator-norm error bound (`hw_angle_floor_error_bound`) directly into `operator_error_bound` (surfaced in `client.get_metrics()` alongside `zzphase_fidelity_used`).
 * **Verified Logarithmic-Depth GHZ Synthesis:** Synthesizes $N$-qubit GHZ circuits into a balanced binary tree with exact logical two-qubit DAG depth $\lceil \log_2 N \rceil$ (`56Q H2 GHZ` in **2Q depth 6**; `98Q Helios GHZ` in **2Q depth 7**; `1,000Q GHZ` in **2Q depth 10**), saturating Helios's 4 parallel 2Q gate zones and guarded by formal Stim equivalence checks.
-* **Fidelity-Budgeted Rosetta Core Compression:** Driven by `epsilon` (strictly lossless at `epsilon=0.0`) with smallest-angle-first budget allocation, optimal 1Q marginal retention, and optional hard analytical operator-norm ceiling `max_operator_error`, leaving standalone Clifford entanglers untouched.
-* **Utility-Scale Linear-Time Fast Path & Dynamic Circuit Safety:** Automatically switches to linear-time TK2 synthesis above 40 qubits or 1,500 2Q gates and disables implicit wire swaps whenever mid-circuit measurements, resets, or classical conditionals are present.
+* **Fidelity-Budgeted Rosetta Core Compression:** Driven by `epsilon` (strictly lossless at `epsilon=0.0`) with deterministic analytical operator-norm error budgeting (`max_operator_error`) and optimal single-qubit preservation, leaving standalone Clifford entanglers untouched.
+* **Utility-Scale Linear-Time Fast Path & Dynamic Circuit Safety:** Automatically transitions to a linear-time synthesis path on large circuits and disables implicit wire swaps whenever mid-circuit measurements, resets, or classical conditionals are present.
 
 ### IBM Heavy-Hex Pipeline (`ibm_heavy_hex`) & Planar Routing Modes
-* **Topology-Aware Spanning-Tree GHZ Synthesis:** Maps GHZ circuits onto an exact $N-1$ SWAP-free BFS spanning tree centered on the Heavy-Hex lattice (`1,000Q GHZ` in **402 ms server time / 0.67 s E2E** at 2Q depth 57).
+* **Topology-Aware Spanning-Tree GHZ Synthesis:** Maps GHZ circuits onto an exact $N-1$ SWAP-free spanning tree centered on the Heavy-Hex lattice (`1,000Q GHZ` in **402 ms server time / 0.67 s E2E** at 2Q depth 57).
 * **Two Production Planar Routing Modes:**
 
 | `routing_pass` | Scope | Mechanism | Best For |
 | :---: | :---: | :--- | :--- |
-| **`"single"`** | Any width (up to 520Q+) | Fast single-pass SABRE routing with terminal SWAP virtualization and zero-SWAP fast paths | Maximum throughput, utility-scale circuits, and Q-CTRL Fire Opal handoff |
-| **`"double"`** | $\le 40\text{Q}$ (auto-scales to `"single"` above 40Q) | Multi-candidate race across VF2 / multi-seed Best-of-3 SABRE, optional noise-seeded SABRE, and spectral lookahead routing | Lowest 2Q gate count and 2Q depth on dense mid-scale circuits |
+| **`"single"`** | Any width (up to 520Q+) | Fast single-pass planar routing with zero-SWAP fast paths | Maximum throughput, utility-scale circuits, and Q-CTRL Fire Opal handoff |
+| **`"double"`** | Mid-scale dense circuits (automatically transitions to `"single"` at utility scale) | Multi-candidate adaptive routing combining geometric, calibration-seeded, and lookahead optimization | Lowest 2Q gate count and 2Q depth on dense mid-scale circuits |
 
 ### Optional Static Noise Mitigation (`enable_noise_mitigation`)
-On IBM superconducting targets (`ibm_heavy_hex`, `ibm_nighthawk_r2`, `ibm_nighthawk_r3`), Rosetta includes **optional, zero-shot-overhead static noise-aware layout passes** that can be enabled or disabled per request directly from `rsp_client.py` (`compile()`, `compile_batch()`, `compile_and_run()`, and `encoder.auto_encode()`):
+On IBM superconducting targets (`ibm_heavy_hex`, `ibm_nighthawk_r2`, `ibm_nighthawk_r3`), Rosetta includes **optional, zero-shot-overhead static noise-aware layout optimization** that can be enabled or disabled per request directly from `rsp_client.py` (`compile()`, `compile_batch()`, `compile_and_run()`, and `encoder.auto_encode()`):
 
 | Setting | Behavior | Recommended For |
 | :---: | :--- | :--- |
-| **`enable_noise_mitigation=True`** *(default)* | Uses live daily calibration (`t1`, `t2`, per-edge 2Q `edge_errors`) and topology crosstalk penalties (degree-3 junctions on Heavy-Hex; interior degree-4 hubs on Nighthawk) to map circuits onto cleaner physical regions. On `routing_pass="double"`, the noise-seeded candidate is raced against purely geometric Best-of-3 SABRE and accepted only within a bounded overhead guard (`<= +10% + 1` 2Q gate when live calibration is supplied, or strict gate-count win otherwise). | Direct execution on real IBM Quantum hardware to reduce physical gate and decoherence errors with zero extra shot overhead. |
+| **`enable_noise_mitigation=True`** *(default)* | Uses live daily calibration (`t1`, `t2`, per-edge 2Q `edge_errors`) and topology-aware crosstalk avoidance to map circuits onto cleaner physical regions. On `routing_pass="double"`, calibration-aware candidates are evaluated against purely geometric routing and accepted only within a strict bounded 2Q routing-overhead guard. | Direct execution on real IBM Quantum hardware to reduce physical gate and decoherence errors with zero extra shot overhead. |
 | **`enable_noise_mitigation=False`** | Bypasses static noise layout passes completely and optimizes strictly for minimum 2Q gate count and depth. | Noiseless statevector simulation, strict geometric gate-count benchmarks, or external runtime routers (e.g., Q-CTRL Fire Opal). |
 
 Check `client.get_metrics(result)["noise_mitigation_active"]` and `result["diagnostics"]["topological_mitigation_score"]` to verify whether static noise mitigation was active on a given compile.
@@ -190,7 +190,7 @@ print(client.get_metrics(approx_res, target=qc))
 
 ### 4. Q-CTRL Fire Opal Integration (Zero-SWAP Logical Precompilation)
 
-When `fire_opal_mode` is set in `client.compile_and_run()`, `rsp_client.py` automatically performs **zero-SWAP logical precompilation** (supplying a logical interaction coupling map so Rosetta applies $\Delta_{\text{op}}$-budgeted compression without injecting redundant SWAPs before Fire Opal routes), preserves exact logical qubit ordering during active-qubit compaction, and estimates Q-CTRL `function_size` (`"S"`, `"M"`, `"L"`) with routing-depth headroom:
+When `fire_opal_mode` is set in `client.compile_and_run()`, `rsp_client.py` automatically performs **zero-SWAP logical precompilation** (applying $\Delta_{\text{op}}$-budgeted compression without injecting redundant SWAPs before Fire Opal routes), preserves exact logical qubit ordering during active-qubit compaction, and estimates Q-CTRL `function_size` (`"S"`, `"M"`, `"L"`) with routing-depth headroom:
 
 ```python
 # Option A: IBM Quantum Functions (`q-ctrl/performance-management`) on Nighthawk
@@ -352,7 +352,7 @@ quantinuum_cal = {
 
 ## Verified Utility-Scale Benchmarks
 
-Benchmarked live against **Vanilla Qiskit Optimization Level 3**, a **Tuned Open-Source Stack** (multi-seed Best-of-3 SABRE on IBM; hand-tuned open-source TK2-Weyl pipeline on Quantinuum), and **PyTKET Standard** using isolated OS subprocesses on identical hardware coupling maps and native gate sets.
+Benchmarked live against **Vanilla Qiskit Optimization Level 3**, a **Tuned Open-Source Stack** (multi-seed Best-of-3 SABRE on IBM; hand-tuned open-source two-qubit synthesis pipeline on Quantinuum), and **PyTKET Standard** using isolated OS subprocesses on identical hardware coupling maps and native gate sets.
 
 * **Isolated Telemetry:** Every engine runs in a fresh OS subprocess (`spawn`) reporting pure compilation time and true per-process Linux `/proc/self/status` (`VmHWM`) peak RAM (keeping Nighthawk r2/r3 utility-scale workloads between **464.5 MB and 519.4 MB** and Quantinuum Helios 98Q workloads between **411.2 MB and 568.7 MB**).
 * **Cryptographic Audit Trail:** All outputs are hashed and archived with deterministic SHA-256 QPY/PyTKET receipts verified bit-for-bit reproducible across isolated runs.
@@ -375,8 +375,8 @@ Benchmarked live against **Vanilla Qiskit Optimization Level 3**, a **Tuned Open
 | **7Q QFT** | **21 / 11** | **21 / 11** | **21 / 11** | 42 / 22 | 1.45 s | 0.20 s / 0.77 s | 5-Probe Aer SV `1.00000000` (`8.8e-15` rad) |
 | **12Q QAOA (p=2)** | **36 / 10** | **36 / 10** | **36 / 10** | 72 / 20 | 1.29 s | 0.32 s / 1.31 s | 5-Probe Aer SV `1.00000000` (`8.1e-15` rad) |
 | **16Q QFT** | **120 / 29** | **120 / 29** | **120 / 29** | 240 / 58 | 2.75 s | 0.22 s / 4.47 s | 5-Probe Aer SV `1.00000000` (`5.3e-14` rad) |
-| **40Q TFIM** | **195 / 10** | **195 / 10** | **195 / 10** | 390 / 20 | 4.37 s | 0.31 s / 9.08 s | Lossless (`full_peephole_tk2`) · SHA-256 `b6a9fbfa8b` |
-| **56Q QFT** *(300 s)* | **1,717 / 259** | 874 / 109\* | 1,717 / 259 | 2,210 / 218 | **8.81 s** | 0.37 s / 56.71 s | Lossless (`utility_scale_fast_tk2`) · SHA-256 `c62ff55598` |
+| **40Q TFIM** | **195 / 10** | **195 / 10** | **195 / 10** | 390 / 20 | 4.37 s | 0.31 s / 9.08 s | Lossless (`eps=0.0`) · SHA-256 `b6a9fbfa8b` |
+| **56Q QFT** *(300 s)* | **1,717 / 259** | 874 / 109\* | 1,717 / 259 | 2,210 / 218 | **8.81 s** | 0.37 s / 56.71 s | Lossless (`eps=0.0`) · SHA-256 `c62ff55598` |
 
 *\*Numerical Precision Disclosure: An exact 56Q QFT contains 1,540 controlled-phase gates. Qiskit's `rzz` synthesis silently truncates rotations with $k \ge 20$ ($\theta \le \pi / 2^{20}$), leaving $\sum_{k=1}^{19}(56 - k) = 874$ gates even at $\epsilon = 0.0$. Rosetta preserves full IEEE-754 precision while compiling 6.4× faster than PyTKET Std.*
 
